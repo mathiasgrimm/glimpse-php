@@ -32,7 +32,7 @@ function client(Factory $http, Closure|string|null $token = 'test-token', string
 }
 
 test('convert posts the base64 envelope and returns a decoded ImageResult', function () {
-    $http = fakeHttp(['*/v1/convert' => Factory::response(fakeTransformResponse(overrides: ['psnr' => 41.27]))]);
+    $http = fakeHttp(['*/v1/convert' => Factory::response(fakeTransformResponse(overrides: ['psnr' => 41.27, 'ssimulacra2' => 87.35]))]);
 
     $result = client($http)->convert(Images::png(), ImageFormat::Jpg);
 
@@ -41,7 +41,8 @@ test('convert posts the base64 envelope and returns a decoded ImageResult', func
         ->and($result->mimeType)->toBe('image/jpeg')
         ->and($result->width)->toBe(1280)
         ->and($result->height)->toBe(720)
-        ->and($result->psnr)->toBe(41.27);
+        ->and($result->psnr)->toBe(41.27)
+        ->and($result->ssimulacra2)->toBe(87.35);
 
     $http->assertSent(function (Request $request) {
         return $request->url() === 'https://glimpseimg.com/api/v1/convert'
@@ -71,12 +72,44 @@ test('an integer psnr in the response is cast to float', function () {
     expect(client($http)->optimize(Images::png())->psnr)->toBe(42.0);
 });
 
-test('the six-argument constructor stays valid and defaults psnr to null', function () {
-    // Locks backward compatibility: callers built against pre-3.1 must keep
-    // working without passing psnr.
-    $result = new ImageResult('bytes', 'jpg', 'image/jpeg', 100, 20, 10);
+test('a null or missing ssimulacra2 in the response is null, whatever the psnr is', function (array $overrides) {
+    $http = fakeHttp(['*/v1/optimize' => Factory::response(fakeTransformResponse(overrides: $overrides))]);
 
-    expect($result->psnr)->toBeNull();
+    $result = client($http)->optimize(Images::png());
+
+    expect($result->ssimulacra2)->toBeNull()
+        ->and($result->psnr)->toBe(41.27);
+})->with([
+    'null' => [['psnr' => 41.27, 'ssimulacra2' => null]],
+    'missing' => [['psnr' => 41.27]],
+]);
+
+test('an unchanged image has a ssimulacra2 of 100 and no psnr', function () {
+    // The JSON number may arrive as an integer.
+    $http = fakeHttp(['*/v1/optimize' => Factory::response(fakeTransformResponse(overrides: ['psnr' => null, 'ssimulacra2' => 100]))]);
+
+    $result = client($http)->optimize(Images::png());
+
+    expect($result->ssimulacra2)->toBe(100.0)
+        ->and($result->psnr)->toBeNull();
+});
+
+test('a ssimulacra2 of zero or below is kept', function (int|float $score) {
+    $http = fakeHttp(['*/v1/optimize' => Factory::response(fakeTransformResponse(overrides: ['ssimulacra2' => $score]))]);
+
+    expect(client($http)->optimize(Images::png())->ssimulacra2)->toBe((float) $score);
+})->with([0, -12.5]);
+
+test('older constructor calls stay valid and default the scores to null', function () {
+    // Locks backward compatibility: callers built against pre-3.1 pass no
+    // scores, and callers built against 3.1 to 3.3 pass only psnr.
+    $withoutScores = new ImageResult('bytes', 'jpg', 'image/jpeg', 100, 20, 10);
+    $withPsnr = new ImageResult('bytes', 'jpg', 'image/jpeg', 100, 20, 10, 41.27);
+
+    expect($withoutScores->psnr)->toBeNull()
+        ->and($withoutScores->ssimulacra2)->toBeNull()
+        ->and($withPsnr->psnr)->toBe(41.27)
+        ->and($withPsnr->ssimulacra2)->toBeNull();
 });
 
 test('convert sends optimize and quality when given', function () {
