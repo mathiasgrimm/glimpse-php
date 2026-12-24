@@ -10,14 +10,14 @@ final readonly class ImageResult
      *                            Higher means closer to the input. Null when there is
      *                            no visible change, when there is no measurement, or
      *                            when the API does not send the field (resize,
-     *                            thumbnail). $psnrStatus tells these cases apart.
+     *                            thumbnail). $psnrStatus, when set, says why.
      * @param  float|null  $ssimulacra2  SSIMULACRA2 score between the input and the
      *                                   output, returned by optimize and convert. 100
      *                                   means no visible change, about 90 is very hard
      *                                   to tell apart, 70 is high quality. It can go
      *                                   below 0. Null when there is no measurement or
      *                                   when the API does not send the field.
-     *                                   $ssimulacra2Status tells these cases apart.
+     *                                   $ssimulacra2Status, when set, says why.
      * @param  ScoreStatus|null  $psnrStatus  How to read $psnr. Null when the API does
      *                                        not send a status (resize, thumbnail, an
      *                                        older API), or sends one that this version

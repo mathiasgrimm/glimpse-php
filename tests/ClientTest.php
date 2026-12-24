@@ -91,8 +91,11 @@ test('an unchanged image has a ssimulacra2 of 100 and no psnr', function () {
 
     $result = client($http)->optimize(Images::png());
 
+    // An older API sends no statuses, and they are never derived from a score.
     expect($result->ssimulacra2)->toBe(100.0)
-        ->and($result->psnr)->toBeNull();
+        ->and($result->psnr)->toBeNull()
+        ->and($result->psnrStatus)->toBeNull()
+        ->and($result->ssimulacra2Status)->toBeNull();
 });
 
 test('a ssimulacra2 of zero or below is kept', function (int|float $score) {
@@ -118,6 +121,8 @@ test('each score has its own status', function (string $operation, array $scores
     'measured, unsupported' => [['psnr' => 41.27, 'psnr_status' => 'MEASURED', 'ssimulacra2' => null, 'ssimulacra2_status' => 'UNSUPPORTED'], ScoreStatus::Measured, ScoreStatus::Unsupported],
     'unsupported, unsupported' => [['psnr' => null, 'psnr_status' => 'UNSUPPORTED', 'ssimulacra2' => null, 'ssimulacra2_status' => 'UNSUPPORTED'], ScoreStatus::Unsupported, ScoreStatus::Unsupported],
     'identical, identical' => [['psnr' => null, 'psnr_status' => 'IDENTICAL', 'ssimulacra2' => 100.0, 'ssimulacra2_status' => 'IDENTICAL'], ScoreStatus::Identical, ScoreStatus::Identical],
+    'measured, measured at 100' => [['psnr' => 98.12, 'psnr_status' => 'MEASURED', 'ssimulacra2' => 100.0, 'ssimulacra2_status' => 'MEASURED'], ScoreStatus::Measured, ScoreStatus::Measured],
+    'not requested, measured' => [['psnr' => null, 'ssimulacra2' => 87.35, 'ssimulacra2_status' => 'MEASURED'], null, ScoreStatus::Measured],
     'identical, not requested' => [['psnr' => null, 'psnr_status' => 'IDENTICAL'], ScoreStatus::Identical, null],
 ]);
 
