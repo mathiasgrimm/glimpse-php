@@ -11,6 +11,7 @@ use MathiasGrimm\GlimpsePhp\ImageFormat;
 use MathiasGrimm\GlimpsePhp\ImageInfo;
 use MathiasGrimm\GlimpsePhp\ImageResult;
 use MathiasGrimm\GlimpsePhp\RateLimitException;
+use MathiasGrimm\GlimpsePhp\ScoreStatus;
 use MathiasGrimm\GlimpsePhp\SizeEstimate;
 use MathiasGrimm\GlimpsePhp\Tests\Fixtures\Images;
 use MathiasGrimm\GlimpsePhp\UsageSummary;
@@ -100,16 +101,98 @@ test('a ssimulacra2 of zero or below is kept', function (int|float $score) {
     expect(client($http)->optimize(Images::png())->ssimulacra2)->toBe((float) $score);
 })->with([0, -12.5]);
 
+test('each score has its own status', function (string $operation, array $scores, ?ScoreStatus $psnrStatus, ?ScoreStatus $ssimulacra2Status) {
+    $http = fakeHttp(["*/v1/{$operation}" => Factory::response(fakeTransformResponse(overrides: $scores))]);
+
+    $result = $operation === 'convert'
+        ? client($http)->convert(Images::png(), ImageFormat::Jpg)
+        : client($http)->optimize(Images::png());
+
+    expect($result->psnrStatus)->toBe($psnrStatus)
+        ->and($result->ssimulacra2Status)->toBe($ssimulacra2Status)
+        ->and($result->psnr)->toBe($scores['psnr'])
+        ->and($result->ssimulacra2)->toBe($scores['ssimulacra2'] ?? null);
+})->with(['optimize', 'convert'])->with([
+    'measured, failed' => [['psnr' => 41.27, 'psnr_status' => 'MEASURED', 'ssimulacra2' => null, 'ssimulacra2_status' => 'FAILED'], ScoreStatus::Measured, ScoreStatus::Failed],
+    'failed, measured' => [['psnr' => null, 'psnr_status' => 'FAILED', 'ssimulacra2' => 87.35, 'ssimulacra2_status' => 'MEASURED'], ScoreStatus::Failed, ScoreStatus::Measured],
+    'measured, unsupported' => [['psnr' => 41.27, 'psnr_status' => 'MEASURED', 'ssimulacra2' => null, 'ssimulacra2_status' => 'UNSUPPORTED'], ScoreStatus::Measured, ScoreStatus::Unsupported],
+    'unsupported, unsupported' => [['psnr' => null, 'psnr_status' => 'UNSUPPORTED', 'ssimulacra2' => null, 'ssimulacra2_status' => 'UNSUPPORTED'], ScoreStatus::Unsupported, ScoreStatus::Unsupported],
+    'identical, identical' => [['psnr' => null, 'psnr_status' => 'IDENTICAL', 'ssimulacra2' => 100.0, 'ssimulacra2_status' => 'IDENTICAL'], ScoreStatus::Identical, ScoreStatus::Identical],
+    'identical, not requested' => [['psnr' => null, 'psnr_status' => 'IDENTICAL'], ScoreStatus::Identical, null],
+]);
+
+test('a response without statuses maps to null statuses', function (string $operation) {
+    // Resize and thumbnail never send them, an older API sends them nowhere.
+    $http = fakeHttp(["*/v1/{$operation}" => Factory::response(fakeTransformResponse())]);
+
+    $result = match ($operation) {
+        'resize' => client($http)->resize(Images::png(), width: 800),
+        'thumbnail' => client($http)->thumbnail(Images::png(), 100, 100),
+        'optimize' => client($http)->optimize(Images::png()),
+        'convert' => client($http)->convert(Images::png(), ImageFormat::Jpg),
+    };
+
+    expect($result->psnrStatus)->toBeNull()
+        ->and($result->ssimulacra2Status)->toBeNull();
+})->with(['resize', 'thumbnail', 'optimize', 'convert']);
+
+test('a status that this version cannot read is null and keeps the scores', function (mixed $status) {
+    $http = fakeHttp(['*/v1/optimize' => Factory::response(fakeTransformResponse(overrides: [
+        'psnr' => 41.27,
+        'psnr_status' => $status,
+        'ssimulacra2' => 87.35,
+        'ssimulacra2_status' => $status,
+    ]))]);
+
+    $result = client($http)->optimize(Images::png());
+
+    expect($result->psnrStatus)->toBeNull()
+        ->and($result->ssimulacra2Status)->toBeNull()
+        ->and($result->psnr)->toBe(41.27)
+        ->and($result->ssimulacra2)->toBe(87.35);
+})->with([
+    'unknown' => ['SKIPPED'],
+    'lowercase' => ['measured'],
+    'empty' => [''],
+    'null' => [null],
+    'integer' => [1],
+    'boolean' => [true],
+    'array' => [['MEASURED']],
+]);
+
+test('a score of zero keeps its status', function () {
+    $http = fakeHttp(['*/v1/optimize' => Factory::response(fakeTransformResponse(overrides: [
+        'psnr' => 0,
+        'psnr_status' => 'MEASURED',
+        'ssimulacra2' => 0,
+        'ssimulacra2_status' => 'MEASURED',
+    ]))]);
+
+    $result = client($http)->optimize(Images::png());
+
+    expect($result->psnr)->toBe(0.0)
+        ->and($result->psnrStatus)->toBe(ScoreStatus::Measured)
+        ->and($result->ssimulacra2)->toBe(0.0)
+        ->and($result->ssimulacra2Status)->toBe(ScoreStatus::Measured);
+});
+
 test('older constructor calls stay valid and default the scores to null', function () {
     // Locks backward compatibility: callers built against pre-3.1 pass no
-    // scores, and callers built against 3.1 to 3.3 pass only psnr.
+    // scores, and callers built against 3.1 to 3.3 pass only psnr. Callers built
+    // against 3.4 pass both scores and no statuses.
     $withoutScores = new ImageResult('bytes', 'jpg', 'image/jpeg', 100, 20, 10);
     $withPsnr = new ImageResult('bytes', 'jpg', 'image/jpeg', 100, 20, 10, 41.27);
+
+    $withScores = new ImageResult('bytes', 'jpg', 'image/jpeg', 100, 20, 10, 41.27, 87.35);
 
     expect($withoutScores->psnr)->toBeNull()
         ->and($withoutScores->ssimulacra2)->toBeNull()
         ->and($withPsnr->psnr)->toBe(41.27)
-        ->and($withPsnr->ssimulacra2)->toBeNull();
+        ->and($withPsnr->ssimulacra2)->toBeNull()
+        ->and($withScores->psnr)->toBe(41.27)
+        ->and($withScores->ssimulacra2)->toBe(87.35)
+        ->and($withScores->psnrStatus)->toBeNull()
+        ->and($withScores->ssimulacra2Status)->toBeNull();
 });
 
 test('convert sends optimize and quality when given', function () {
